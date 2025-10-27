@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+python-multipart
+langchain
+langchain-community
+langchain-chroma
+langchain-ollama
+langchain-huggingface
+langchain_text_splitters
+chromadb
+sentence-transformers
+pypdf
+python-docx
+openpyxl
+pandas
+fastapi-cors
