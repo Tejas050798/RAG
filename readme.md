@@ -23,6 +23,10 @@ You **MUST** install these tools before starting:
         ollama pull llama3:8b
         ```
     * **Ollama must be running in the background** for the chat to work.
+4.  **Tesseract OCR (for image/PDF OCR support):**
+    * Download the Windows installer from [https://github.com/UB-Mannheim/tesseract/wiki](https://github.com/UB-Mannheim/tesseract/wiki)
+    * Install it and ensure it's added to your system's PATH environment variable
+    * This enables processing of scanned PDFs and images
 
 ---
 
@@ -85,7 +89,8 @@ You will need two separate terminal windows.
 ## **How to Use**
 
 1.  Go to `http://localhost:3000` in your browser.
-2.  On the left, click "Choose File" and select a **PDF document**.
-3.  Click the "Upload PDF" button.
-4.  Wait for the status to change to "File uploaded successfully!".
-5.  You can now type questions about your document in the chat box and press Send.
+2.  On the left, click "Choose File" and select a **PDF, DOCX, text file, or image**.
+3.  Enable the "OCR" checkbox if uploading scanned PDFs or images for text extraction.
+4.  Click the "Upload" button.
+5.  Wait for the status to change to "File uploaded successfully!".
+6.  You can now type questions about your document in the chat box and press Send.

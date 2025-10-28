@@ -1,27 +1,28 @@
+# main.py
 import os
 import shutil
 import time
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from typing import List, Optional
+from fastapi import FastAPI, UploadFile, File, HTTPException, Form
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 import io
 
-from .rag_pipeline import process_document, get_rag_chain
+from .rag_pipeline import process_documents, get_rag_chain
 from operator import itemgetter
 
 # --- Configuration ---
 UPLOAD_DIR = "temp_uploads"
 # CHROMA_PATH will be dynamic per upload to avoid file locks
 CURRENT_CHROMA_PATH = None
-# Cached RAG chain for current document
+# Cached RAG chain for current uploaded set
 CURRENT_RAG_CHAIN = None
 
 # --- FastAPI App Initialization ---
 app = FastAPI()
 
 # --- CORS Configuration ---
-# Allows the frontend (running on localhost:3000) to communicate with this backend
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000"],
@@ -42,7 +43,6 @@ def cleanup_resources():
     if os.path.exists(UPLOAD_DIR):
         shutil.rmtree(UPLOAD_DIR)
         print(f"Removed directory: {UPLOAD_DIR}")
-    # Removed deletion of CHROMA_PATH to avoid file locks
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     print(f"Created directory: {UPLOAD_DIR}")
     CURRENT_CHROMA_PATH = None
@@ -56,14 +56,24 @@ async def startup_event():
     cleanup_resources()
 
 @app.post("/upload")
-async def upload_file(file: UploadFile = File(...)):
+async def upload_files(
+    files: List[UploadFile] = File(...),
+    ocr: Optional[bool] = Form(False)
+):
     """
-    Handles file upload. Cleans up old DB, saves the new file, and processes it.
+    Handles multiple file upload. Cleans up old DB, saves the new files, processes them together.
+    `ocr` (form boolean) toggles OCR for images / scanned PDFs.
     """
-    allowed_extensions = {".pdf", ".docx", ".txt", ".xlsx", ".csv"}
-    if not any(file.filename.endswith(ext) for ext in allowed_extensions):
-        raise HTTPException(status_code=400, detail="Only .pdf, .docx, .txt, .xlsx, .csv files are allowed.")
-    
+    if not files:
+        raise HTTPException(status_code=400, detail="No files uploaded.")
+
+    allowed_extensions = {".pdf", ".docx", ".txt", ".xlsx", ".csv", ".png", ".jpg", ".jpeg", ".tiff"}
+    # Validate extensions
+    for f in files:
+        _, ext = os.path.splitext(f.filename.lower())
+        if ext not in allowed_extensions:
+            raise HTTPException(status_code=400, detail=f"File {f.filename} has unsupported extension {ext}.")
+
     # Clean up previous database and uploads
     cleanup_resources()
 
@@ -71,27 +81,32 @@ async def upload_file(file: UploadFile = File(...)):
     global CURRENT_CHROMA_PATH
     CURRENT_CHROMA_PATH = f"chroma_db_{int(time.time())}"
 
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
-
+    saved_paths = []
     try:
-        # Save the uploaded file
-        with open(file_path, "wb") as f:
-            f.write(await file.read())
+        # Save uploaded files to UPLOAD_DIR
+        for uploaded in files:
+            safe_name = uploaded.filename.replace("/", "_").replace("\\", "_")
+            file_path = os.path.join(UPLOAD_DIR, safe_name)
+            with open(file_path, "wb") as f:
+                f.write(await uploaded.read())
+            saved_paths.append(file_path)
+            print(f"Saved upload: {file_path}")
 
-        # Process the document with the new db path
-        process_document(file_path, db_path=CURRENT_CHROMA_PATH)
+        # Process the documents (multiple files)
+        process_documents(saved_paths, db_path=CURRENT_CHROMA_PATH, ocr=ocr)
 
-        # Initialize and cache the RAG chain for this document
+        # Initialize and cache the RAG chain for these documents
         global CURRENT_RAG_CHAIN
         chain_start = time.time()
         CURRENT_RAG_CHAIN = get_rag_chain(CURRENT_CHROMA_PATH)
         chain_time = time.time() - chain_start
         print(f"RAG chain initialized in {chain_time:.2f}s")
 
-        return {"status": "success", "filename": file.filename}
+        filenames = [os.path.basename(p) for p in saved_paths]
+        return {"status": "success", "filenames": filenames, "ocr_enabled": bool(ocr)}
     except Exception as e:
-        print(f"Error processing file: {e}")
-        raise HTTPException(status_code=500, detail=f"Error processing file: {str(e)}")
+        print(f"Error processing files: {e}")
+        raise HTTPException(status_code=500, detail=f"Error processing files: {str(e)}")
 
 @app.post("/chat")
 async def chat(request: ChatRequest):
@@ -99,11 +114,11 @@ async def chat(request: ChatRequest):
     Handles chat requests. Uses the cached RAG chain to generate a streaming response.
     """
     if CURRENT_RAG_CHAIN is None:
-        raise HTTPException(status_code=400, detail="No document has been uploaded yet. Please upload a document first.")
+        raise HTTPException(status_code=400, detail="No document(s) uploaded yet. Please upload file(s) first.")
 
     try:
         print(f"Received query: {request.query}")
-        print(f"History: {request.history}")
+        print(f"History length: {len(request.history)}")
 
         input_data = {"question": request.query, "history": request.history}
 

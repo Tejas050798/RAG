@@ -1,8 +1,8 @@
+// App.jsx
 import React, { useState, useRef, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import './app.css'; // This now includes Tailwind directives
 
-// Install these icons: npm install lucide-react
 import {
   Bot,
   User,
@@ -12,75 +12,91 @@ import {
   Search,
   Loader2,
   PanelLeftClose,
-  PanelLeftOpen, // Used for the collapsed state
+  PanelLeftOpen,
   MessageSquareText
 } from 'lucide-react';
 
 function App() {
-  const [file, setFile] = useState(null);
-  const [uploadStatus, setUploadStatus] = useState(null); 
+  const [files, setFiles] = useState([]); // now an array
+  const [uploadStatus, setUploadStatus] = useState(null);
   const [messages, setMessages] = useState([]);
   const [currentQuery, setCurrentQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  
-  // State to manage the collapsible sidebar
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true); 
+  const [ocrEnabled, setOcrEnabled] = useState(false);
+
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
 
-  // Initial welcome message
   useEffect(() => {
     setMessages([
       {
         sender: 'bot',
-        text: "👋 Welcome! I can analyze docs, brainstorm ideas, and automate tasks. How can I help today? \n\n Please upload a document using the paperclip icon below to get started."
+        text: "👋 Welcome! Upload multiple documents (PDFs, DOCX, TXT, XLSX, CSV, JPG, PNG) and ask questions about them. Toggle OCR if you want scanned PDFs/images to be OCR'd."
       }
     ]);
   }, []);
 
-  // Scroll to the bottom of the chat window
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   const handleFileChange = (e) => {
-    const selectedFile = e.target.files[0];
-    if (!selectedFile) return;
+    const selected = Array.from(e.target.files || []);
+    if (!selected.length) return;
 
     const allowedTypes = [
       'application/pdf',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'text/plain',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'text/csv'
+      'text/csv',
+      'image/png',
+      'image/jpeg',
+      'image/jpg',
+      'image/tiff'
     ];
-    
-    if (allowedTypes.includes(selectedFile.type)) {
-      setFile(selectedFile);
+
+    const rejected = selected.filter(f => !allowedTypes.includes(f.type));
+    const accepted = selected.filter(f => allowedTypes.includes(f.type));
+
+    if (rejected.length) {
       setUploadStatus({
-        message: `Selected: ${selectedFile.name}`,
-        type: 'info'
-      });
-    } else {
-      setFile(null);
-      setUploadStatus({
-        message: 'Please select a PDF, DOCX, TXT, XLSX, or CSV file.',
+        message: `Some files were rejected (unsupported types): ${rejected.map(r => r.name).join(', ')}`,
         type: 'error'
       });
     }
+
+    if (accepted.length) {
+      setFiles(prev => [...prev, ...accepted]);
+      setUploadStatus({
+        message: `Selected ${accepted.length} file(s): ${accepted.map(a => a.name).join(', ')}`,
+        type: 'info'
+      });
+    }
+
+    // reset input (allows selecting same file again)
+    e.target.value = null;
+  };
+
+  const removeFileAt = (idx) => {
+    setFiles(prev => prev.filter((_, i) => i !== idx));
   };
 
   const handleUpload = async () => {
-    if (!file) {
-      setUploadStatus({ message: 'No file selected to upload.', type: 'error' });
+    if (!files.length) {
+      setUploadStatus({ message: 'No files selected to upload.', type: 'error' });
       return;
     }
     setIsUploading(true);
-    setUploadStatus({ message: 'Uploading...', type: 'info' });
+    setUploadStatus({ message: 'Uploading files...', type: 'info' });
+
     const formData = new FormData();
-    formData.append('file', file);
+    files.forEach((f) => formData.append('files', f));
+    // send ocr as form field
+    formData.append('ocr', ocrEnabled ? 'true' : 'false');
 
     try {
       const response = await fetch('http://localhost:8000/upload', {
@@ -89,11 +105,12 @@ function App() {
       });
 
       if (response.ok) {
+        const data = await response.json();
         setUploadStatus({
-          message: 'File uploaded successfully! Ready to chat.',
+          message: `Upload successful: ${data.filenames.join(', ')} (OCR: ${data.ocr_enabled})`,
           type: 'success'
         });
-        setFile(null); // Clear the file after successful upload
+        setFiles([]); // clear selected files
       } else {
         const errorData = await response.json();
         setUploadStatus({
@@ -120,10 +137,7 @@ function App() {
     setCurrentQuery('');
     setIsLoading(true);
 
-    // Add user message
     setMessages((prev) => [...prev, { sender: 'user', text: query }]);
-
-    // Add initial bot "thinking" message
     setMessages((prev) => [...prev, { sender: 'bot', text: '...' }]);
 
     try {
@@ -165,7 +179,6 @@ function App() {
     }
   };
 
-  // Helper to get status colors
   const getStatusClasses = (type) => {
     switch (type) {
       case 'success': return 'bg-green-100 text-green-700';
@@ -178,10 +191,8 @@ function App() {
 
   return (
     <div className="flex h-screen bg-gray-100 font-sans">
-      {/* --- Sidebar (Collapsible) --- */}
+      {/* Sidebar */}
       <div className={`flex-shrink-0 bg-white border-r border-gray-200 p-4 flex flex-col transition-all duration-300 ${isSidebarOpen ? 'w-64' : 'w-20'}`}>
-        
-        {/* Header/Toggle Button */}
         <div className={`flex items-center mb-4 ${isSidebarOpen ? 'justify-between' : 'justify-center'}`}>
           <div className={`flex items-center gap-2 transition-opacity duration-300 ${isSidebarOpen ? 'opacity-100' : 'opacity-0 absolute -z-10'}`}>
             <span className="text-lg font-semibold">Document Analyst</span>
@@ -194,14 +205,12 @@ function App() {
             {isSidebarOpen ? <PanelLeftClose size={20} /> : <PanelLeftOpen size={20} />}
           </button>
         </div>
-        
-        {/* "+ New" button */}
+
         <button className={`flex items-center gap-2 p-2 rounded-lg text-sm font-medium mb-4 w-full justify-center ${isSidebarOpen ? 'bg-primary text-white hover:bg-primary/90' : 'hover:bg-gray-100'}`}>
           <Plus size={18} />
           <span className={`transition-opacity duration-200 ${isSidebarOpen ? 'opacity-100 inline' : 'opacity-0 absolute hidden'}`}>New Chat</span>
         </button>
 
-        {/* Search bar */}
         <div className={`relative mb-4 transition-all duration-300 ${isSidebarOpen ? 'opacity-100 block' : 'opacity-0 absolute -z-10'}`}>
           <input
             type="text"
@@ -220,28 +229,17 @@ function App() {
               <MessageSquareText size={18} className="flex-shrink-0" />
               <span className={`truncate transition-opacity duration-200 ${isSidebarOpen ? 'opacity-100 inline' : 'opacity-0 absolute'}`}>Summarize market trends</span>
             </a>
-            <a href="#" className={`flex items-center p-2 rounded-lg hover:bg-gray-100 text-sm font-medium text-gray-700 gap-2 ${isSidebarOpen ? '' : 'justify-center'}`}>
-              <MessageSquareText size={18} className="flex-shrink-0" />
-              <span className={`truncate transition-opacity duration-200 ${isSidebarOpen ? 'opacity-100 inline' : 'opacity-0 absolute'}`}>Plan a 7-day Japan trip</span>
-            </a>
-            <a href="#" className={`flex items-center p-2 rounded-lg hover:bg-gray-100 text-sm font-medium text-gray-700 gap-2 ${isSidebarOpen ? '' : 'justify-center'}`}>
-              <MessageSquareText size={18} className="flex-shrink-0" />
-              <span className={`truncate transition-opacity duration-200 ${isSidebarOpen ? 'opacity-100 inline' : 'opacity-0 absolute'}`}>Draft an email reply</span>
-            </a>
           </nav>
         </div>
-        
-        {/* User/Settings Area at the bottom (Static Example) */}
+
         <div className={`mt-auto pt-4 border-t border-gray-200 flex items-center gap-2 ${isSidebarOpen ? '' : 'justify-center'}`}>
             <div className="w-8 h-8 rounded-full bg-green-500 flex-shrink-0"></div>
             <span className={`text-sm font-medium ${isSidebarOpen ? 'inline' : 'hidden'}`}>Tejasvi Chandola</span>
         </div>
       </div>
 
-      {/* --- Chat Window --- */}
+      {/* Chat Window */}
       <div className="flex-1 flex flex-col h-screen">
-        
-        {/* Chat Header (Upgrade button removed) */}
         <header className="flex items-center p-4 bg-white border-b border-gray-200">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-primary/10 rounded-full">
@@ -254,7 +252,6 @@ function App() {
           </div>
         </header>
 
-        {/* Message List */}
         <div className="message-list flex-1 overflow-y-auto p-6 space-y-6">
           {messages.map((msg, index) => (
             <div key={index} className={`flex gap-3 message-bubble ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
@@ -281,57 +278,73 @@ function App() {
           ))}
           <div ref={messagesEndRef} />
         </div>
-        
-        {/* Message Input Form */}
+
         <div className="p-4 bg-white border-t border-gray-200">
-          
           {/* Upload Status Area */}
           {uploadStatus && (
             <div className="flex items-center justify-between gap-2 mb-2 p-2 rounded-md text-sm">
               <span className={getStatusClasses(uploadStatus.type)}>{uploadStatus.message}</span>
-              {file && (
+              {files.length > 0 && (
                 <button
                   onClick={handleUpload}
                   disabled={isUploading}
                   className="px-3 py-1 bg-primary text-white rounded-md text-sm font-medium hover:bg-primary/90 disabled:bg-gray-400"
                 >
-                  {isUploading ? <Loader2 size={16} className="animate-spin" /> : 'Upload'}
+                  {isUploading ? <Loader2 size={16} className="animate-spin" /> : 'Upload All'}
                 </button>
               )}
             </div>
           )}
 
+          {/* Selected files preview */}
+          {files.length > 0 && (
+            <div className="mb-2">
+              <div className="text-sm font-medium mb-1">Files to upload:</div>
+              <ul className="space-y-1 text-sm">
+                {files.map((f, idx) => (
+                  <li key={idx} className="flex items-center gap-2">
+                    <span className="truncate max-w-[60%]">{f.name}</span>
+                    <button onClick={() => removeFileAt(idx)} className="text-xs text-red-600">Remove</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="flex items-center gap-3">
-            {/* Hidden file input */}
             <input
               type="file"
-              accept=".pdf,.docx,.txt,.xlsx,.csv"
+              accept=".pdf,.docx,.txt,.xlsx,.csv,.png,.jpg,.jpeg,.tiff"
               onChange={handleFileChange}
               ref={fileInputRef}
               className="hidden"
+              multiple
             />
             
-            {/* Paperclip Button */}
             <button
               type="button"
-              onClick={() => fileInputRef.current.click()} // Triggers hidden input
+              onClick={() => fileInputRef.current.click()}
               className="p-2 text-gray-500 hover:text-primary rounded-full hover:bg-gray-100"
-              aria-label="Attach file"
+              aria-label="Attach files"
             >
               <Paperclip size={20} />
             </button>
 
-            {/* Text Input */}
+            {/* OCR toggle */}
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={ocrEnabled} onChange={(e) => setOcrEnabled(e.target.checked)} />
+              <span>Enable OCR</span>
+            </label>
+
             <input
               type="text"
-              placeholder="Ask anything about your uploaded document..."
+              placeholder="Ask anything about your uploaded documents..."
               value={currentQuery}
               onChange={(e) => setCurrentQuery(e.target.value)}
               disabled={isLoading}
               className="flex-1 px-4 py-2 border border-gray-300 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             />
             
-            {/* Send Button */}
             <button
               type="submit"
               disabled={isLoading || !currentQuery.trim()}
