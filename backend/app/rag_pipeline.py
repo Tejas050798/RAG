@@ -24,10 +24,12 @@ def format_docs(docs):
     return "\n\n".join(doc.page_content for doc in docs)
 
 def format_history(history):
-    """Helper function to format chat history into a string."""
+    """Helper function to format chat history into a string. Limits to last 4 messages (2 exchanges)."""
     if not history:
         return ""
-    return "\n".join([f"{msg['sender'].capitalize()}: {msg['text']}" for msg in history if msg['text'] != '...'])
+    # Filter out '...' messages and take last 6 messages (approx 3 exchanges)
+    filtered = [msg for msg in history if msg['text'] != '...'][-6:]
+    return "\n".join([f"{msg['sender'].capitalize()}: {msg['text']}" for msg in filtered])
 
 # --- Core RAG Functions ---
 
@@ -95,7 +97,7 @@ def get_rag_chain(db_path):
         persist_directory=db_path,
         embedding_function=embeddings
     )
-    retriever = vectorstore.as_retriever(search_kwargs={"k": 5}) # Retrieve top 5 chunks for better context
+    retriever = vectorstore.as_retriever(search_kwargs={"k": 3}) # Retrieve top 3 chunks for faster context retrieval
 
     # 2. Initialize the LLM
     print(f"Initializing LLM: {LLM_MODEL}")

@@ -14,6 +14,8 @@ from operator import itemgetter
 UPLOAD_DIR = "temp_uploads"
 # CHROMA_PATH will be dynamic per upload to avoid file locks
 CURRENT_CHROMA_PATH = None
+# Cached RAG chain for current document
+CURRENT_RAG_CHAIN = None
 
 # --- FastAPI App Initialization ---
 app = FastAPI()
@@ -35,13 +37,16 @@ class ChatRequest(BaseModel):
 
 # --- Helper Function ---
 def cleanup_resources():
-    """Removes temporary directories."""
+    """Removes temporary directories and resets cached resources."""
+    global CURRENT_CHROMA_PATH, CURRENT_RAG_CHAIN
     if os.path.exists(UPLOAD_DIR):
         shutil.rmtree(UPLOAD_DIR)
         print(f"Removed directory: {UPLOAD_DIR}")
     # Removed deletion of CHROMA_PATH to avoid file locks
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     print(f"Created directory: {UPLOAD_DIR}")
+    CURRENT_CHROMA_PATH = None
+    CURRENT_RAG_CHAIN = None
 
 # --- API Endpoints ---
 
@@ -76,6 +81,13 @@ async def upload_file(file: UploadFile = File(...)):
         # Process the document with the new db path
         process_document(file_path, db_path=CURRENT_CHROMA_PATH)
 
+        # Initialize and cache the RAG chain for this document
+        global CURRENT_RAG_CHAIN
+        chain_start = time.time()
+        CURRENT_RAG_CHAIN = get_rag_chain(CURRENT_CHROMA_PATH)
+        chain_time = time.time() - chain_start
+        print(f"RAG chain initialized in {chain_time:.2f}s")
+
         return {"status": "success", "filename": file.filename}
     except Exception as e:
         print(f"Error processing file: {e}")
@@ -84,26 +96,39 @@ async def upload_file(file: UploadFile = File(...)):
 @app.post("/chat")
 async def chat(request: ChatRequest):
     """
-    Handles chat requests. Uses the RAG chain to generate a streaming response.
+    Handles chat requests. Uses the cached RAG chain to generate a streaming response.
     """
-    if CURRENT_CHROMA_PATH is None or not os.path.exists(CURRENT_CHROMA_PATH):
-         raise HTTPException(status_code=400, detail="No document has been uploaded yet. Please upload a document first.")
+    if CURRENT_RAG_CHAIN is None:
+        raise HTTPException(status_code=400, detail="No document has been uploaded yet. Please upload a document first.")
 
     try:
         print(f"Received query: {request.query}")
         print(f"History: {request.history}")
-        rag_chain = get_rag_chain(CURRENT_CHROMA_PATH)
 
         input_data = {"question": request.query, "history": request.history}
 
+        # Time the streaming response
+        response_start = time.time()
+        first_chunk = True
+        total_chunks = 0
+
         async def stream_response():
+            nonlocal first_chunk, total_chunks, response_start
             # Use astream for streaming tokens
-            async for chunk in rag_chain.astream(input_data):
+            async for chunk in CURRENT_RAG_CHAIN.astream(input_data):
+                if first_chunk:
+                    first_chunk_time = time.time() - response_start
+                    print(f"First chunk generated in {first_chunk_time:.2f}s")
+                    first_chunk = False
+                total_chunks += 1
                 yield chunk
+
+            total_time = time.time() - response_start
+            print(f"Total response time: {total_time:.2f}s, chunks: {total_chunks}")
 
         # Return a StreamingResponse
         return StreamingResponse(stream_response(), media_type="text/plain")
-        
+
     except Exception as e:
         print(f"Error during chat: {e}")
         raise HTTPException(status_code=500, detail=f"Error during chat: {str(e)}")
